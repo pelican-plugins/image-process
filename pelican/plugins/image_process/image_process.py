@@ -516,7 +516,16 @@ def process_img_tag(img, settings, derivative, process_config=None):
     if not isinstance(process, list):
         process = process["ops"]
 
-    image_size = process_image((path.source, destination, process), settings)
+    try:
+        image_size = process_image((path.source, destination, process), settings)
+    except (UnidentifiedImageError, FileNotFoundError):
+        image_size = None
+    else:
+        # Only try and find the image at the new location (in the generated
+        # site) if we've processed the image successfully. Otherwise, default
+        # to the original location
+        img["src"] = posixpath.join(path.base_url, path.filename)
+
     if image_size:
         if "width" not in img.attrs:
             img["width"] = image_size[0]
@@ -898,8 +907,9 @@ def process_image(image, settings):
 
         try:
             i = try_open_image(image[0])
-        except (UnidentifiedImageError, FileNotFoundError):
-            return None
+        except (UnidentifiedImageError, FileNotFoundError):  # noqa: TRY203
+            # return None
+            raise
 
         i = ImageOps.exif_transpose(i)
 

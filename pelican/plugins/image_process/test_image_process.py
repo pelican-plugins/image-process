@@ -140,7 +140,7 @@ def test_all_transforms(tmp_path, transform_id, transform_params, image_path):
     destination_path = tmp_path.joinpath(transform_id, image_name)
     expected_path = TRANSFORM_RESULTS.joinpath(transform_id, image_name)
 
-    process_image((str(image_path), str(destination_path), transform_params), settings)
+    process_image(str(image_path), str(destination_path), transform_params, settings)
 
     transformed = Image.open(destination_path)
     expected = Image.open(expected_path)
@@ -503,7 +503,7 @@ def test_image_formats(tmp_path, image_path):
     output_ext = image_path.suffix.lower()
     destination_path = tmp_path.joinpath(f"processed.{output_ext}")
 
-    process_image((str(image_path), str(destination_path), []), settings)
+    process_image(str(image_path), str(destination_path), [], settings)
 
     original = Image.open(image_path)
     transformed = Image.open(destination_path)
@@ -869,11 +869,9 @@ def test_html_and_pictures_generation(mocker, orig_tag, new_tag, call_args):
     # and in the expecter order.
     for i, (orig_img, new_img, transform_params) in enumerate(call_args):
         assert process.mock_calls[i] == mocker.call(
-            (
-                os.path.join(settings["PATH"], orig_img),
-                os.path.join(settings["OUTPUT_PATH"], new_img),
-                transform_params,
-            ),
+            os.path.join(settings["PATH"], orig_img),
+            os.path.join(settings["OUTPUT_PATH"], new_img),
+            transform_params,
             settings,
         )
 
@@ -1014,11 +1012,15 @@ def test_special_chars_in_image_path_are_handled_properly(mocker, orig_tag, new_
     assert harvest_images_in_fragment(orig_tag, settings) == new_tag
 
 
-def process_image_mock_exif_tool_started(image, settings):
+def process_image_mock_exif_tool_started(
+    source_fn, destination_fn, transformation_name, settings
+):
     assert ExifTool._instance is not None
 
 
-def process_image_mock_exif_tool_not_started(image, settings):
+def process_image_mock_exif_tool_not_started(
+    source_fn, destination_fn, transformation_name, settings
+):
     assert ExifTool._instance is None
 
 
@@ -1098,7 +1100,7 @@ def test_copy_exif_tags(tmp_path, image_path, copy_tags):
 
     if copy_tags:
         ExifTool.start_exiftool()
-    process_image((str(image_path), str(destination_path), transform_params), settings)
+    process_image(str(image_path), str(destination_path), transform_params, settings)
     if copy_tags:
         ExifTool.stop_exiftool()
 
@@ -1158,7 +1160,7 @@ def test_copy_exif_tags_does_not_add_exif_dims_tags(tmp_path, image_path):
     assert "ExifImageHeight" not in expected_tags
 
     ExifTool.start_exiftool()
-    process_image((str(image_path), str(destination_path), transform_params), settings)
+    process_image(str(image_path), str(destination_path), transform_params, settings)
     ExifTool.stop_exiftool()
 
     actual_results = subprocess.run(

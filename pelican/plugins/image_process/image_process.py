@@ -22,7 +22,7 @@ from urllib.parse import unquote, urljoin, urlparse
 from urllib.request import pathname2url, url2pathname
 
 from bs4 import BeautifulSoup
-from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps, ImageFilter, UnidentifiedImageError  # noqa: F401
 
 from pelican import __version__ as pelican_version, signals
 
@@ -517,7 +517,7 @@ def process_img_tag(img, settings, derivative, process_config=None):
         process = process["ops"]
 
     try:
-        image_size = process_image((path.source, destination, process), settings)
+        image_size = process_image(path.source, destination, process, settings)
     except (UnidentifiedImageError, FileNotFoundError):
         image_size = None
     else:
@@ -573,7 +573,7 @@ def build_srcset(img, settings, derivative):
         ops = default[0] if isinstance(default, tuple) else default
         filename = get_target_filename(path.filename, default_format)
         destination = os.path.join(str(path.base_path), default_name, filename)
-        process_image((path.source, destination, ops), settings)
+        process_image(path.source, destination, ops, settings)
 
     filename = get_target_filename(path.filename, default_format)
     img["src"] = posixpath.join(path.base_url, default_name, filename)
@@ -587,8 +587,8 @@ def build_srcset(img, settings, derivative):
         filename = get_target_filename(path.filename, entry_format)
         file_path = posixpath.join(path.base_url, src[0], filename)
         srcset.append(format_srcset_element(file_path, src[0]))
-        destination = os.path.join(str(path.base_path), src[0], filename)
-        process_image((path.source, destination, src[1]), settings)
+        destination = os.path.join(str(path.base_path), src[0], path.filename)
+        process_image(path.source, destination, src[1], settings)
 
     if len(srcset) > 0:
         img["srcset"] = ", ".join(srcset)
@@ -638,7 +638,7 @@ def construct_picture_tag(soup, img, sources, settings):
 
             source = os.path.join(settings["PATH"], s["url"][1:])
             destination = os.path.join(s["base_path"], s["name"], src[0], filename)
-            process_image((source, destination, src[1]), settings)
+            process_image(source, destination, src[1], settings)
 
         if len(srcset) > 0:
             source_tag["srcset"] = ", ".join(srcset)
@@ -707,7 +707,7 @@ def convert_div_to_picture_tag(soup, img, group, settings, derivative):
                 default_item_name,
                 filename,
             )
-            process_image((source, destination, ops), settings)
+            process_image(source, destination, ops, settings)
         else:
             raise RuntimeError(
                 "Unexpected type for the second value of tuple "
@@ -739,8 +739,8 @@ def generate_srcset_and_insert_source(img, s, settings):
         srcset.append(format_srcset_element(str(url), src[0]))
 
         source = os.path.join(settings["PATH"], s["url"][1:])
-        destination = os.path.join(s["base_path"], s["name"], src[0], filename)
-        process_image((source, destination, src[1]), settings)
+        destination = os.path.join(s["base_path"], s["name"], src[0], s["filename"])
+        process_image(source, destination, src[1], settings)
 
     if len(srcset) > 0:
         # Append source elements to the picture in the same order
@@ -750,7 +750,7 @@ def generate_srcset_and_insert_source(img, s, settings):
         img.insert_before(s["element"])
 
 
-def process_picture(soup, img, group, settings, derivative):
+def process_picture(soup, img, group, settings, derivative):  # noqa: PLR0915
     """Convert a simplified picture to a full HTML picture. See following example.
 
     <picture>
@@ -844,7 +844,7 @@ def process_picture(soup, img, group, settings, derivative):
                 filename,
             )
 
-            process_image((source, destination, ops), settings)
+            process_image(source, destination, ops, settings)
 
         else:
             raise RuntimeError(
@@ -864,14 +864,31 @@ def process_picture(soup, img, group, settings, derivative):
 
     # Generate srcsets and put back <source>s in <picture>.
     for s in sources:
-        generate_srcset_and_insert_source(img, s, settings)
+        srcset = []
+        for src in s["srcset"]:
+            url = posixpath.join(s["base_url"], s["name"], src[0], s["filename"])
+            srcset.append(format_srcset_element(str(url), src[0]))
+
+            source = os.path.join(settings["PATH"], s["url"][1:])
+            destination = os.path.join(s["base_path"], s["name"], src[0], s["filename"])
+            process_image(source, destination, src[1], settings)
+
+        if len(srcset) > 0:
+            # Append source elements to the picture in the same order
+            # as they are found in
+            # settings['IMAGE_PROCESS'][derivative]['sources'].
+            s["element"]["srcset"] = ", ".join(srcset)
+            img.insert_before(s["element"])
 
 
 def try_open_image(path):
     try:
         i = Image.open(path)
     except UnidentifiedImageError:
-        logger.info(f'{LOG_PREFIX} Source image "{path}" is not supported by Pillow.')
+        logger.info(
+            f'{LOG_PREFIX} Source image "{path}" is not processed as it '
+            "is not supported by Pillow."
+        )
         raise
     except FileNotFoundError:
         logger.warning(f'{LOG_PREFIX} Source image "{path}" not found.')
@@ -880,56 +897,64 @@ def try_open_image(path):
     return i
 
 
-def process_image(image, settings):
+def process_image(source_fn, destination_fn, transformation_name, settings):
     """Actually process the image.
 
     Copies over the Exif tags, if ExifTool is available.
 
+    Args:
+        source_fn: path to source file
+        destination_fn: path to where the processed file should be written
+        transformation_name: Pillow transformation to perform
+        settings: Pelican settings instance. In particular, it expects to
+                    access setting keys via their name
+
     Returns (int, int): tuple of the width and height of the resulting image.
+
+    Raises:
+        FileNotFoundError: source file can't be found
+        UnidentifiedImageError: Pillow can't process the image
+
     """
     # remove URL encoding to get to physical filenames
-    image = list(image)
-    image[0] = unquote(image[0])
-    image[1] = unquote(image[1])
-    # image[2] is the transformation
+    source_fn = unquote(source_fn)
+    destination_fn = unquote(destination_fn)
 
     # If original image is older than existing derivative, skip
     # processing to save time, unless user explicitly forced
     # image generation.
     if (
         settings["IMAGE_PROCESS_FORCE"]
-        or not os.path.exists(image[1])
-        or os.path.getmtime(image[0]) > os.path.getmtime(image[1])
+        or not os.path.exists(destination_fn)
+        or os.path.getmtime(source_fn) > os.path.getmtime(destination_fn)
     ):
-        logger.debug(f"{LOG_PREFIX} Processing {image[0]} -> {image[1]}")
+        logger.debug(f"{LOG_PREFIX} Processing {source_fn} -> {destination_fn}")
 
         try:
-            i = try_open_image(image[0])
-        except (UnidentifiedImageError, FileNotFoundError):  # noqa: TRY203
+            i = try_open_image(source_fn)
+        except (UnidentifiedImageError, FileNotFoundError) as e:  # noqa: TRY203
             # return None
-            raise
+            raise e  # noqa: TRY201
 
-        i = ImageOps.exif_transpose(i)
-
-        for step in image[2]:
+        for step in transformation_name:
             if callable(step):
                 i = step(i)
             else:
                 elems = step.split(" ")
                 i = basic_ops[elems[0]](i, *(elems[1:]))
 
-        os.makedirs(os.path.dirname(image[1]), exist_ok=True)
+        os.makedirs(os.path.dirname(destination_fn), exist_ok=True)
 
         # `save_all=True`  will allow saving multi-page (aka animated) GIF's
         # however, turning it on seems to break PNG support, and doesn't seem
         # to work on GIF's either...
-        i.save(image[1], progressive=True)
+        i.save(destination_fn, progressive=True)
 
-        ExifTool.copy_tags(image[0], image[1])
+        ExifTool.copy_tags(source_fn, destination_fn)
         return i.width, i.height
 
-    logger.debug(f"{LOG_PREFIX} Skipping {image[0]} -> {image[1]}")
-    i = Image.open(image[1])
+    logger.debug(f"{LOG_PREFIX} Skipping {source_fn} -> {destination_fn}")
+    i = Image.open(destination_fn)
     return i.width, i.height
 
 
@@ -997,7 +1022,7 @@ def process_metadata(generator, metadata):
             if not isinstance(process, list):
                 process = process["ops"]
 
-            process_image((path.source, destination, process), generator.context)
+            process_image(path.source, destination, process, generator.context)
 
     if original_values:
         metadata["image_process_original_metadata"] = original_values

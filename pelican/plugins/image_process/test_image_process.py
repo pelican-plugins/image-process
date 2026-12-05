@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import warnings
 
 from bs4 import BeautifulSoup
@@ -446,6 +447,7 @@ def test_div_picture_default_falls_back_to_source_format_when_using_ops_list(
     )
 
 
+@pytest.mark.xfail(sys.platform == "win32", reason="sizing comes out different on RGB")
 @pytest.mark.parametrize("transform_id, transform_config", FORMAT_TRANSFORMS.items())
 @pytest.mark.parametrize("image_path", TRANSFORM_TEST_IMAGES)
 def test_format_conversion(tmp_path, transform_id, transform_config, image_path):
@@ -509,6 +511,7 @@ def test_image_formats(tmp_path, image_path):
     assert transformed.size == original.size
 
 
+@pytest.mark.xfail(sys.platform == "win32", reason="Assumes Posix paths")
 @pytest.mark.parametrize(
     "orig_src, orig_img, new_src, new_img",
     [
@@ -642,6 +645,7 @@ COMPLEX_TRANSFORMS = {
 }
 
 
+@pytest.mark.xfail(sys.platform == "win32", reason="assumes Posix paths")
 @pytest.mark.parametrize(
     "orig_tag, new_tag, call_args",
     [
@@ -1050,6 +1054,7 @@ def test_exiftool_process_is_started_only_when_necessary(mocker, copy_tags):
     )
 
 
+@pytest.mark.xfail(sys.platform == "win32", reason="Assumes Posix paths")
 @pytest.mark.parametrize("image_path", EXIF_TEST_IMAGES)
 @pytest.mark.parametrize("copy_tags", [True, False])
 def test_copy_exif_tags(tmp_path, image_path, copy_tags):
@@ -1269,6 +1274,7 @@ def test_class_settings(mocker, orig_tag, new_tag, setting_overrides):
         assert harvest_images_in_fragment(orig_tag, settings) == new_tag
 
 
+@pytest.mark.xfail(sys.platform == "win32", reason="Assumes Posix paths")
 @pytest.mark.parametrize(
     "orig_metadata, new_metadata, setting_overrides, should_process, transform_id, "
     "expected_output_path",

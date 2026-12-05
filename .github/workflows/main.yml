@@ -22,8 +22,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Use ExifTool
+      - name: Use ExifTool (Perl)
+        if: runner.os != 'Windows'
         uses: woss/exiftool-action@v13.40
+
+      - name: Install ExifTool (Windows)
+        if: runner.os == 'Windows'
+        run: choco install exiftool -y
 
       - name: Set up Python ${{ matrix.python-version }} & PDM
         uses: pdm-project/setup-pdm@v4
